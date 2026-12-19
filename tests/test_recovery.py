@@ -206,3 +206,96 @@ class Recovery(unittest.TestCase):
         self.expect("REQUEST_CONFIRMATION")
         self.expect("REQUEST_CONFIRMATION")
         self.assertEqual((self.root / "receipt").read_text(), "sent")
+
+    def test_alias_drift_both_directions(self):
+        for i, (first, second) in enumerate([("a", "./a"), ("./b", "b")]):
+            self.call("intent", str(i), "file", first)
+            target = self.root / first
+            target.write_text("agent")
+            self.call("complete", str(i))
+            target.write_text("developer")
+            self.assertEqual(self.call("intent", "retry", "file", second, code=1)["action"], "BLOCK")
+            self.call("confirm", str(i))
+            self.assertEqual(target.read_text(), "developer")
+
+    def test_alias_interruption_and_finish(self):
+        (self.root / "src").mkdir()
+        for i, path in enumerate(["./src/f", "src//./f", "src/f"]):
+            self.call("intent", str(i), "file", path)
+            (self.root / path).write_text(str(i))
+            report = self.call("recover", code=1)["operations"]
+            self.assertEqual([x["action"] for x in report], ["SUPERSEDED"] * i + ["REVALIDATE"])
+            self.assertEqual({x["output"] for x in report}, {"src/f"})
+            self.call("complete", str(i))
+        self.call("finish", "src/f", "./src/f", code=1)
+        self.assertEqual(self.call("finish", "./src//f")["outputs"], ["src/f"])
+        self.call("confirm", "0", code=1)
+        self.call("intent", "discard", "file", "./src/f")
+        self.call("abandon", "discard")
+        self.call("finish", "src/f")
+
+    def test_refuse_unsafe_aliases(self):
+        import os
+        self.file.write_text("x")
+        os.link(self.file, self.root / "hard")
+        (self.root / "link").symlink_to(self.root)
+        for path in ["", ".", "./", "a/../b", "/tmp/f", "./.git/config", ".GiT/config",
+                     ".ratchet/recover.sqlite3", "link/new", "result", "hard", "file/"]:
+            with self.subTest(path=path):
+                self.call("intent", "bad", "file", path, code=1)
+        (self.root / "hard").unlink()
+        if (self.root / "RESULT").exists():
+            self.call("intent", "bad", "file", "RESULT", code=1)
+        else:
+            self.call("intent", "distinct", "file", "RESULT")
+
+    def test_legacy_alternate_history(self):
+        import sqlite3
+        self.write()
+        self.call("intent", "next", "file", "result")
+        self.file.write_text("second")
+        self.call("complete", "next")
+        db = sqlite3.connect(self.root / ".ratchet/recover.sqlite3")
+        self.addCleanup(db.close)
+        with db:
+            db.execute("UPDATE ops SET output='./result' WHERE id='next'")
+        self.assertEqual(self.actions(0), ["SUPERSEDED", "SKIP"])
+        self.call("finish", "result")
+        with db:
+            db.execute("UPDATE ops SET before='foreign' WHERE id='next'")
+        before = db.execute("SELECT * FROM ops").fetchall()
+        for cmd, args in [("recover", []), ("finish", ["result"]), ("confirm", ["next"])]:
+            self.assertIn("review", self.call(cmd, *args, code=1)["reason"])
+        self.assertEqual(before, db.execute("SELECT * FROM ops").fetchall())
+
+    def test_branch_blocks_confirm_and_restores(self):
+        self.write()
+        self.git("switch", "-qc", "alternate")
+        for cmd, args in [("recover", []), ("confirm", ["edit"])]:
+            self.assertIn("Branch mismatch", self.call(cmd, *args, code=1)["reason"])
+        self.git("switch", "-q", "-")
+        self.expect("SKIP")
+        self.file.write_text("developer")
+        self.expect("REPORT_CONFLICT")
+        self.call("confirm", "edit")
+        self.expect("SKIP")
+
+    def test_no_file_finish(self):
+        self.call("finish", code=1)
+        self.call("intent", "unused", "file", "result")
+        self.call("abandon", "unused")
+        self.assertTrue(self.call("finish")["verified"])
+
+    def test_usage_and_missing_state(self):
+        for args, code in [(["recover"], 2), (["recover", "demo"], 1)]:
+            if code == 1:
+                (self.root / ".ratchet/recover.sqlite3").rename(self.root / "saved")
+            p = subprocess.run([sys.executable, CLI, *args], cwd=self.root,
+                               capture_output=True, text=True)
+            self.assertEqual(p.returncode, code)
+            if code == 2:
+                self.assertFalse(p.stdout)
+                self.assertIn("usage:", p.stderr)
+            else:
+                self.assertFalse(p.stderr)
+                self.assertEqual(json.loads(p.stdout)["action"], "BLOCK")

@@ -1,4 +1,4 @@
-"""Ratchet Recover 0.1.3. Run from the target Git worktree root."""
+"""Ratchet Recover 0.1.4. Run from the target Git worktree root."""
 import argparse
 import hashlib
 import json
@@ -35,13 +35,6 @@ def identity():
     return str(ROOT), git("rev-parse", "--abbrev-ref", "HEAD")[1], head
 
 
-def same_history(saved, here):
-    # The task may move with its repository, and commits on top of the start are fine.
-    # A branch switch, or a HEAD that is no longer a descendant of the start, is not.
-    return saved[1] == here[1] and (
-        saved[2] == here[2] or git("merge-base", "--is-ancestor", saved[2], here[2])[0] == 0)
-
-
 def ensure_ignored():
     if git("check-ignore", "-q", ".ratchet/recover.sqlite3")[0] == 0:
         return []
@@ -54,16 +47,53 @@ def ensure_ignored():
 
 
 def output_path(name):
+    require(isinstance(name, str) and name and not name.endswith(("/", "/.")),
+            "Expected a project-relative file")
     path = Path(name)
     require(path.parts and not path.is_absolute() and
-            not set(path.parts).intersection({"..", ".git", ".ratchet"}),
+            not {part.casefold() for part in path.parts}.intersection({"..", ".git", ".ratchet"}),
             "Expected a project-relative output")
     current = ROOT
     for part in path.parts:
+        parent = current
         current /= part
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            continue
         require(not current.is_symlink(), "Symlink evidence refused")
+        # Refuse alternate case or Unicode aliases on folding filesystems.
+        require(part in os.listdir(parent), "Use the exact on-disk spelling: " + name)
+        if current == ROOT / path:
+            require(current.is_file() and info.st_nlink == 1,
+                    "Expected a regular file with no hard links: " + name)
+        else:
+            require(current.is_dir(), "Expected a directory: " + part)
     require(current.resolve() == current, "Unsafe output")
     return current
+
+
+def file_key(name):
+    return output_path(name).relative_to(ROOT).as_posix()
+
+
+def reconcile(rows):
+    """Normalize legacy keys in memory. Never hide a break in revision evidence."""
+    normalized = []
+    live = {}
+    for row in rows:
+        if row[1] == "file":
+            key = file_key(row[2])
+            if row[3] != ABANDONED:
+                previous = live.get(key)
+                if previous and previous[2] != row[2]:
+                    require(previous[3] == DONE and previous[4] and previous[4] == row[5],
+                            f"Ambiguous legacy history for {key} between {previous[0]} and "
+                            f"{row[0]}. Preserve the ledger and review both edits manually.")
+                live[key] = row
+            row = (*row[:2], key, *row[3:])
+        normalized.append(row)
+    return normalized
 
 
 def digest(name):
@@ -163,17 +193,24 @@ def run(a):
             return dict(result, warnings=warnings) if warnings else result
         saved = db.execute("SELECT root,branch,head FROM tasks WHERE id=?", (a.task,)).fetchone()
         require(saved, "Unknown task. Run list to see recorded tasks")
-        if not same_history(saved, here):
+        if saved[1] != here[1]:
             return {"action": "REPORT_CONFLICT",
-                    "reason": "Branch switched or HEAD moved off the task's history. Review before continuing"}
+                    "reason": f"Branch mismatch: expected {saved[1]}, found {here[1]}. "
+                              "Stop and consult the user. confirm cannot change branches."}
+        if saved[2] != here[2] and git("merge-base", "--is-ancestor", saved[2], here[2])[0]:
+            return {"action": "REPORT_CONFLICT",
+                    "reason": "Cannot verify history from the starting commit. Stop and consult the user. confirm cannot repair history."}
         rows = db.execute("SELECT id,kind,output,done,sha,before,note FROM ops WHERE task=? ORDER BY rowid",
                           (a.task,)).fetchall()
+        rows = reconcile(rows)
         latest, report = assess(rows)
         if a.command == "recover":
             return {"task": a.task, "operations": report}
         if a.command == "finish":
             require(rows and all(item["action"] in OK for item in report),
                     "Unverified operations. Run recover")
+            a.outputs = [file_key(name) for name in a.outputs]
+            require(len(set(a.outputs)) == len(a.outputs), "Duplicate output paths")
             require(sorted(a.outputs) == sorted(latest),
                     "Expected outputs differ from recorded outputs: " + " ".join(sorted(latest)))
             notes = [f"{item['output']}: {item['note']}" for item in report
@@ -186,12 +223,12 @@ def run(a):
             require((a.kind == "file") == bool(a.output), "Only file intents require an output")
             before, note = None, None
             if a.output:
-                output_path(a.output)
+                a.output = file_key(a.output)
                 if a.output in latest:
                     prior = next(item for item in report if item["operation"] == latest[a.output])
                     require(prior["action"] == "SKIP",
                             f"{a.output} changed since operation {prior['operation']} completed. Run recover")
-                elif git("status", "--porcelain", "--", a.output)[1]:
+                elif git("--literal-pathspecs", "status", "--porcelain", "--", a.output)[1]:
                     note = "changed before its intent was recorded"
                 before = snapshot(a.output)
             db.execute("INSERT INTO ops(task,id,kind,output,before,note) VALUES(?,?,?,?,?,?)",

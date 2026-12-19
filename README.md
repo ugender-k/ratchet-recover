@@ -1,4 +1,4 @@
-# Ratchet Recover 0.1.3
+# Ratchet Recover 0.1.4
 
 An experimental local ledger for coding agents that lose their session mid-task.
 The agent records each edit before writing it. After an interruption, a fresh
@@ -17,7 +17,9 @@ correctness (tests do that), and it assumes one agent per task on one branch.
 
 ## Install
 
-The marketplace package is SKILL.md plus scripts/recover.py. Put both in a
+Agensi delivers scripts on demand. Follow SKILL.md to retrieve and run the
+unchanged temporary script from the target Git root. For a local ZIP, keep
+SKILL.md, LICENSE and scripts/recover.py together in a
 skill folder such as .claude/skills/ratchet-recover/. It needs Python 3.9+
 with sqlite3 and Git. Nothing is installed system-wide. State lives in each
 project's .ratchet/ folder, which start adds to .git/info/exclude.
@@ -47,7 +49,15 @@ REPORT_CONFLICT. After reviewing the change, confirm demo draft accepts it.
 ## Commands
 
 list · start TASK · intent TASK OP file|check|external [PATH] · complete TASK OP ·
-abandon TASK OP · confirm TASK OP · recover TASK · finish TASK [PATHS...]
+abandon TASK OP · confirm TASK OP · recover TASK · finish TASK PATH [PATH ...]
+
+Supply each latest non-abandoned file once, including unchanged adopted
+outputs. Omit paths only for resolved nonempty tasks without live files.
+See SKILL.md for a complete three-file example and temporary execution.
+Exit 0 means success, 1 requires JSON inspection, 2 means CLI syntax error.
+Only confirm file drift after user approval. Branch or history mismatches
+require user coordination and cannot be confirmed. Verification covers
+recorded evidence only. Check the original request and run project tests.
 
 ## Optional Ratchet Agent runner (source only)
 
@@ -58,7 +68,7 @@ package. Without Ratchet Agent installed, it exits before writing any state.
 ## Verify and package from the source root
 
     python3 -m unittest discover -s tests -v
-    zip ratchet-recover-0.1.3.zip SKILL.md scripts/recover.py LICENSE
+    zip ratchet-recover-0.1.4.zip SKILL.md scripts/recover.py LICENSE
 
 ## License
 
