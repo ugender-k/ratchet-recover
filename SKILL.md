@@ -1,7 +1,7 @@
 ---
 name: ratchet-recover
 description: Record each file edit before writing it, resume an interrupted coding task from a local ledger without redoing finished work, and check recorded outputs before declaring success.
-version: 0.1.2
+version: 0.1.3
 ---
 
 Status: experimental. Ratchet Recover is a local ledger that you, the agent,

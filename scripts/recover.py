@@ -1,4 +1,4 @@
-"""Ratchet Recover 0.1.2. Run from the target Git worktree root."""
+"""Ratchet Recover 0.1.3. Run from the target Git worktree root."""
 import argparse
 import hashlib
 import json
