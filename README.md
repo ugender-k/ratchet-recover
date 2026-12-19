@@ -59,3 +59,7 @@ package. Without Ratchet Agent installed, it exits before writing any state.
 
     python3 -m unittest discover -s tests -v
     zip ratchet-recover-0.1.2.zip SKILL.md scripts/recover.py
+
+## License
+
+MIT. See LICENSE.
