@@ -1,0 +1,61 @@
+# Ratchet Recover 0.1.2
+
+An experimental local ledger for coding agents that lose their session mid-task.
+The agent records each edit before writing it. After an interruption, a fresh
+agent asks the ledger what is done, what may be half-written and what changed.
+The CLI never executes the work and never replays actions.
+
+What it does:
+
+- Records each file edit (intent, then complete) with a SHA-256 of the result.
+- After an interruption, reports per edit: SKIP finished work, REVALIDATE a
+  possibly half-written file, REPORT_CONFLICT when someone else changed it.
+- Refuses to finish while anything is unverified, unconfirmed or changed.
+
+Limits: it only knows about edits the agent recorded, it cannot judge code
+correctness (tests do that), and it assumes one agent per task on one branch.
+
+## Install
+
+The marketplace package is SKILL.md plus scripts/recover.py. Put both in a
+skill folder such as .claude/skills/ratchet-recover/. It needs Python 3.9+
+with sqlite3 and Git. Nothing is installed system-wide. State lives in each
+project's .ratchet/ folder, which start adds to .git/info/exclude.
+
+## Try a recovery
+
+From this source directory, run the following in a shell with Git configured.
+
+    RR="$PWD/scripts/recover.py"
+    cd "$(mktemp -d)"
+    git init -q
+    git commit --allow-empty -qm base
+    python3 "$RR" start demo
+    python3 "$RR" intent demo draft file draft.txt
+    echo hello > draft.txt
+    python3 "$RR" recover demo
+
+Expect REVALIDATE and exit 1. Inspect draft.txt. If it contains the expected
+text, run the following.
+
+    python3 "$RR" complete demo draft
+    python3 "$RR" recover demo
+
+Expect SKIP and exit 0. Edit draft.txt and recover again to see
+REPORT_CONFLICT. After reviewing the change, confirm demo draft accepts it.
+
+## Commands
+
+list · start TASK · intent TASK OP file|check|external [PATH] · complete TASK OP ·
+abandon TASK OP · confirm TASK OP · recover TASK · finish TASK [PATHS...]
+
+## Optional Ratchet Agent runner (source only)
+
+scripts/ratchet_guard.py drives the separate Ratchet Agent package and uses its
+internal, version-sensitive interfaces. It is not part of the marketplace
+package. Without Ratchet Agent installed, it exits before writing any state.
+
+## Verify and package from the source root
+
+    python3 -m unittest discover -s tests -v
+    zip ratchet-recover-0.1.2.zip SKILL.md scripts/recover.py
