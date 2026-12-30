@@ -1,3 +1,6 @@
 .ratchet/
 __pycache__/
 *.pyc
+
+/ratchet-recover-*.zip
+/ratchet-recover-*.zip.sha256

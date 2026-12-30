@@ -1,4 +1,4 @@
-# Ratchet Recover 0.1.4
+# Ratchet Recover 0.1.5
 
 An experimental local ledger for coding agents that lose their session mid-task.
 The agent records each edit before writing it. After an interruption, a fresh
@@ -68,7 +68,10 @@ package. Without Ratchet Agent installed, it exits before writing any state.
 ## Verify and package from the source root
 
     python3 -m unittest discover -s tests -v
-    zip ratchet-recover-0.1.4.zip SKILL.md scripts/recover.py LICENSE
+    python3 scripts/package.py
+    python3 tests/verify_release.py
+
+Publish the generated ZIP and its matching .zip.sha256 file together.
 
 ## License
 
