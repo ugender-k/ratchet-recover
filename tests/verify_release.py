@@ -1,5 +1,7 @@
 """Run from source root with python3 tests/verify_release.py after packaging."""
 import ast
+import hashlib
+import re
 import json
 from pathlib import Path
 import signal
@@ -9,7 +11,13 @@ import tempfile
 import textwrap
 import zipfile
 
-archive = zipfile.ZipFile("ratchet-recover-0.1.4.zip")
+if not __debug__:
+    raise SystemExit("Verification requires assertions enabled")
+current = re.search(r"^version: (\d+\.\d+\.\d+)$", Path("SKILL.md").read_text(), re.M)[1]
+package = Path(f"ratchet-recover-{current}.zip")
+digest = hashlib.sha256(package.read_bytes()).hexdigest()
+assert package.with_suffix(".zip.sha256").read_text() == f"{digest}  {package}\n"
+archive = zipfile.ZipFile(package)
 assert archive.testzip() is None
 assert sorted(archive.namelist()) == ["LICENSE", "SKILL.md", "scripts/recover.py"]
 for name in archive.namelist():
@@ -18,7 +26,7 @@ script = archive.read("scripts/recover.py")
 skill = archive.read("SKILL.md").decode()
 front = dict(line.split(": ", 1) for line in skill.split("---\n")[1].splitlines())
 assert front["name"] == "ratchet-recover" and front["description"]
-assert front["version"] == "0.1.4" and b"0.1.4" in script[:80]
+assert front["version"] == current and script.startswith(f'"""Ratchet Recover {current}. '.encode())
 assert len(script) < 20000
 for node in ast.walk(ast.parse(script)):
     if isinstance(node, ast.Import):
@@ -55,9 +63,12 @@ with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as tmp
     example = textwrap.dedent("    python3" + skill.split("    python3", 1)[1].split("## Status")[0])
     subprocess.run(["sh", "-ec", 'RR="$1"\n' + example, "demo", target], cwd=root, check=True)
 
-for version in ("0.1.3", "0.1.4"):
-    data = zipfile.ZipFile(f"ratchet-recover-{version}.zip").read("scripts/recover.py")
-    old = version == "0.1.3"
+# The historical regression fixture is optional in a fresh checkout.
+legacy = Path("ratchet-recover-0.1.3.zip")
+cases = [(False, script)]
+if legacy.exists():
+    cases.append((True, zipfile.ZipFile(legacy).read("scripts/recover.py")))
+for old, data in cases:
     with tempfile.TemporaryDirectory() as root:
         project(root)
         f = Path(root) / "src/f"
